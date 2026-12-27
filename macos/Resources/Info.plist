@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh-Hant</string>
+    <key>CFBundleDisplayName</key>
+    <string>AniSub 動畫瘋同步字幕</string>
+    <key>CFBundleExecutable</key>
+    <string>AniSub</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.jason.AniSub</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>AniSub</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>AniSub 需要擷取內建動畫瘋播放器的即時音訊，以便提前進行日文語音辨識並延後數秒與畫面完全同步播出。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>AniSub 需要使用語音辨識功能，將超前緩衝的動畫日文語音即時轉換為平假名字幕。</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>AniSub 需要擷取本 App 內建動畫瘋背景視窗的畫面至本機延遲緩衝區，以實現畫面、聲音與日文字幕零延遲同步。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AniSub・巴哈姆特動畫瘋零延遲日文字幕</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 1. Browse Mode Top Toolbar -->
+  <header id="browse-toolbar" class="browse-toolbar">
+    <div class="nav-group">
+      <button id="btn-back" class="icon-btn" title="上一頁">◀</button>
+      <button id="btn-forward" class="icon-btn" title="下一頁">▶</button>
+      <button id="btn-reload" class="icon-btn" title="重新整理">↻</button>
+      <button id="btn-home" class="icon-btn" title="動畫瘋首頁">⌂</button>
+    </div>
+
+    <form id="url-form" class="url-bar">
+      <span id="video-dot" class="status-dot"></span>
+      <input id="url-input" type="text" value="https://ani.gamer.com.tw" spellcheck="false" />
+      <span id="video-badge" class="video-badge hidden">就緒</span>
+    </form>
+
+    <div class="toolbar-actions">
+      <select id="delay-select" class="compact-select" title="背景超前緩衝秒數">
+        <option value="2">超前 2.0s</option>
+        <option value="3">超前 3.0s</option>
+        <option value="3.5">超前 3.5s</option>
+        <option value="5" selected>超前 5.0s（推薦）</option>
+        <option value="6">超前 6.0s</option>
+        <option value="8">超前 8.0s</option>
+      </select>
+
+      <button id="btn-enter-theater" class="primary-pill" title="啟動超前同步影院 (Ctrl+Shift+S)">
+        ✨ 啟動超前同步影院
+      </button>
+
+      <button id="btn-load-srt" class="ghost-pill" title="載入外掛 .srt/.vtt 日文字幕">.srt</button>
+      <button id="btn-fullscreen-browse" class="icon-btn" title="切換全螢幕 (F11)">⛶</button>
+      <button id="btn-open-settings" class="icon-btn" title="設定 (Ctrl+,)">⚙</button>
+    </div>
+  </header>
+
+  <!-- Floating Mini Pill when Webpage Fullscreen is active in Browse Mode -->
+  <div id="web-fs-pill" class="web-fs-pill hidden">
+    <button id="btn-web-fs-theater" class="primary-pill">✨ 啟動超前同步影院</button>
+    <button id="btn-web-fs-exit" class="icon-btn" title="退出網頁全螢幕 (Esc)">✕</button>
+  </div>
+
+  <!-- Top Error Banner -->
+  <div id="error-banner" class="error-banner hidden">
+    <span id="error-text"></span>
+    <button id="btn-dismiss-error" class="ghost-pill small">關閉</button>
+  </div>
+
+  <!-- 2. Native Cinema Theater Canvas & Overlays (Hidden in Browse Mode) -->
+  <main id="theater-root" class="theater-root hidden">
+    <canvas id="video-canvas" class="video-canvas"></canvas>
+
+    <!-- Draggable Single-Line Japanese + Ruby Hiragana Subtitle Layer (STRICTLY BELOW HUD!) -->
+    <div id="subtitle-layer" class="subtitle-layer">
+      <div id="subtitle-box" class="subtitle-box hidden" title="拖曳移動位置・雙擊透視原中文字幕 2.5 秒">
+        <div id="subtitle-ruby" class="subtitle-ruby"></div>
+        <div id="subtitle-full-hira" class="subtitle-full-hira hidden"></div>
+        <div id="subtitle-romaji" class="subtitle-romaji hidden"></div>
+        <div id="subtitle-translation" class="subtitle-translation hidden"></div>
+        <div id="subtitle-pos-hint" class="subtitle-pos-hint hidden">無邊框柔焦遮罩區（拖曳對準原中文字幕）</div>
+      </div>
+    </div>
+
+    <!-- Pre-fill Buffering Overlay -->
+    <div id="buffering-overlay" class="buffering-overlay hidden">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 80 80" class="ring-svg">
+          <circle cx="40" cy="40" r="34" class="ring-bg"></circle>
+          <circle id="ring-fg" cx="40" cy="40" r="34" class="ring-fg"></circle>
+        </svg>
+        <span id="ring-pct" class="ring-pct">0%</span>
+      </div>
+      <div id="buffering-title" class="buffering-title">背景超前預讀中（5.0 秒・原畫無損）</div>
+      <div class="buffering-sub">正在緩衝無損影像、延遲立體聲、AI 日文平假名與畫面中字脈絡</div>
+      <div id="buffering-preloaded" class="buffering-preloaded"></div>
+    </div>
+
+    <!-- Positioning Mode Top Pill (hides bottom bar cleanly for unobstructed dragging!) -->
+    <div id="pos-banner" class="pos-banner hidden">
+      <span>✥ 直接拖曳下方柔焦對準原中文字幕</span>
+      <span class="sep"></span>
+      <span class="lbl">寬</span>
+      <button id="btn-w-dec" class="mini-btn">－</button>
+      <button id="btn-w-inc" class="mini-btn">＋</button>
+      <span class="lbl">高</span>
+      <button id="btn-h-dec" class="mini-btn">－</button>
+      <button id="btn-h-inc" class="mini-btn">＋</button>
+      <button id="btn-pos-reset" class="ghost-pill small">重設</button>
+      <button id="btn-pos-done" class="primary-pill small">完成</button>
+    </div>
+
+    <!-- Top Cinema Header Bar (ONLY visible when hovering top edge, buffering, or episode drawer open) -->
+    <div id="theater-top-bar" class="theater-top-bar hidden-bar">
+      <div class="top-left">
+        <button id="btn-exit-theater" class="glass-pill">‹ 返回瀏覽頁</button>
+        <div class="title-stack">
+          <div id="theater-title" class="theater-title">巴哈姆特動畫瘋・原生劇院模式</div>
+          <div id="theater-meta" class="theater-meta">原畫無損 · 超前 5.0s · 預載 0 句</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <select id="quick-furigana" class="glass-select" title="平假名顯示模式">
+          <option value="rubyAbove">あ 漢字上方標註</option>
+          <option value="fullLine">あ 整行平假名</option>
+          <option value="both">あ 標註＋整行</option>
+          <option value="off">あ 關閉假名</option>
+        </select>
+        <button id="btn-toggle-episodes" class="glass-pill hidden">集數</button>
+        <button id="btn-theater-settings" class="glass-circle" title="設定 (Ctrl+,)">⚙</button>
+      </div>
+    </div>
+
+    <!-- Bottom Native IINA-Style Control Bar (ONLY visible when hovering bottom control region!) -->
+    <div id="theater-bottom-wrap" class="theater-bottom-wrap hidden-bar">
+      <div id="theater-bottom-bar" class="theater-bottom-bar">
+        <div class="scrubber-row">
+          <span id="time-current" class="clock-text">00:00</span>
+          <input id="timeline-slider" type="range" min="0" max="100" step="0.5" value="0" class="timeline-slider" />
+          <span id="time-total" class="clock-text dim">00:00</span>
+        </div>
+
+        <div class="controls-row">
+          <div class="ctrl-group">
+            <button id="btn-rew10" class="ctrl-btn" title="倒退 10 秒">↺10</button>
+            <button id="btn-playpause" class="play-btn" title="播放／暫停 (空白鍵)">❚❚</button>
+            <button id="btn-fwd10" class="ctrl-btn" title="快轉 10 秒">10↻</button>
+          </div>
+
+          <span class="sep"></span>
+
+          <div class="ctrl-group sync-group">
+            <span class="dim-label">字幕</span>
+            <button id="btn-sub-later" class="mini-btn" title="字幕太早出現？點這裡晚 0.2 秒">晚0.2s</button>
+            <span id="sync-offset-label" class="offset-label">+0.0s</span>
+            <button id="btn-sub-earlier" class="mini-btn" title="字幕太慢出現？點這裡早 0.2 秒">早0.2s</button>
+            <button id="btn-pos-mode" class="mini-btn" title="隱藏底部控制列，自由拖曳並微調柔焦遮罩">✥</button>
+          </div>
+
+          <div class="spacer"></div>
+
+          <div class="ctrl-group">
+            <select id="rate-select" class="glass-select small" title="播放速度">
+              <option value="0.75">0.75x</option>
+              <option value="1" selected>1x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2x</option>
+            </select>
+
+            <button id="btn-danmaku" class="ctrl-btn" title="開關動畫瘋彈幕">彈幕</button>
+
+            <div class="vol-group">
+              <span id="vol-icon">🔊</span>
+              <input id="volume-slider" type="range" min="0" max="1" step="0.02" value="1" class="vol-slider" />
+            </div>
+
+            <button id="btn-theater-fs" class="ctrl-btn" title="切換全螢幕 (F11)">⛶</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Slide-Over Episode Drawer (Parsed from 動畫瘋 HTML) -->
+    <aside id="episode-drawer" class="episode-drawer hidden">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-title">選擇集數</div>
+          <div id="drawer-sub" class="drawer-sub"></div>
+        </div>
+        <button id="btn-close-drawer" class="icon-btn">✕</button>
+      </div>
+      <div id="episode-grid" class="episode-grid"></div>
+      <div class="drawer-note">切換集數會暫時回到網頁載入新集數，開始播放後可一鍵回到劇院。</div>
+    </aside>
+  </main>
+
+  <!-- 3. Settings & Transcript Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-tabs">
+          <button class="tab-btn active" data-tab="engine">超前同步與引擎</button>
+          <button class="tab-btn" data-tab="appearance">平假名與外觀</button>
+          <button class="tab-btn" data-tab="transcript">本集逐字稿</button>
+        </div>
+        <button id="btn-close-settings" class="icon-btn">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: Engine & Vision OCR -->
+        <section id="tab-engine" class="tab-pane active">
+          <div class="form-section">
+            <h3>超前緩衝零延遲設定</h3>
+            <label class="row-field">
+              <span>超前緩衝秒數：<strong id="lbl-delay">5.0 秒</strong></span>
+              <input id="set-delay" type="range" min="2" max="8" step="0.5" value="5" />
+            </label>
+            <label class="row-field">
+              <span>字幕同步微調：<strong id="lbl-offset">+0.0 秒</strong></span>
+              <input id="set-offset" type="range" min="-1.5" max="1.5" step="0.1" value="0" />
+            </label>
+          </div>
+
+          <div class="form-section">
+            <h3>畫面中文字幕輔助（Windows 原生 WinRT OCR）</h3>
+            <label class="check-field">
+              <input id="set-vision" type="checkbox" checked />
+              <span>分析當前畫面中文字幕，對齊時間點並預讀「前句＋當句＋未來後句」脈絡</span>
+            </label>
+            <label class="row-field">
+              <span>中字輔助策略</span>
+              <select id="set-strategy">
+                <option value="smartFusion">智慧融合（語音最高權重＋中字校對與聽漏補全）</option>
+                <option value="screenGuidedStrict">嚴格對齊畫面中字（僅顯示有中字的台詞）</option>
+                <option value="audioOnly">僅語音聽寫（只用中字對齊時間）</option>
+              </select>
+            </label>
+            <label class="row-field">
+              <span>AI 校對模式（附平假名發音相似度保護）</span>
+              <select id="set-refine-mode">
+                <option value="auto">自動選擇（有填入 Gemini／OpenAI／Ollama 自動校對）</option>
+                <option value="cloudOrLocalLLM">雲端／本機 LLM 精準校對</option>
+                <option value="timingOnly">僅視覺時間對齊（不改字）</option>
+              </select>
+            </label>
+            <label class="check-field">
+              <input id="set-autotrack" type="checkbox" />
+              <span>自動追蹤畫面原中文字幕位置與有無，動態調整柔焦遮罩</span>
+            </label>
+          </div>
+
+          <div class="form-section">
+            <h3>日文語音辨識引擎</h3>
+            <label class="row-field">
+              <span>辨識引擎</span>
+              <select id="set-asr">
+                <option value="localWhisper">本機 Whisper（100% 離線免費・推薦）</option>
+                <option value="cloudAPI">雲端 AI API（Gemini 2.5 Flash / OpenAI）</option>
+              </select>
+            </label>
+
+            <div id="whisper-fields" class="sub-box">
+              <label class="row-field">
+                <span>執行模式</span>
+                <select id="set-whisper-mode">
+                  <option value="cli">whisper-cli.exe 指令 (whisper.cpp)</option>
+                  <option value="httpServer">本機 HTTP Server (faster-whisper / whisper-server)</option>
+                </select>
+              </label>
+              <div class="file-row">
+                <input id="set-whisper-cli" type="text" placeholder="whisper-cli.exe 路徑" />
+                <button id="btn-pick-cli" class="ghost-pill small">瀏覽</button>
+                <button id="btn-detect-whisper" class="ghost-pill small">自動偵測</button>
+              </div>
+              <div class="file-row">
+                <input id="set-whisper-model" type="text" placeholder="ggml-large-v3-turbo.bin 模型路徑" />
+                <button id="btn-pick-model" class="ghost-pill small">瀏覽</button>
+              </div>
+              <div class="file-row">
+                <input id="set-whisper-url" type="text" placeholder="http://127.0.0.1:8080/v1/audio/transcriptions" />
+              </div>
+              <div class="installer-row">
+                <button id="btn-install-whisper" class="primary-pill small">⬇ 一鍵安裝 Windows 本機 Whisper 與日文模型</button>
+                <span id="whisper-install-status" class="hint-text"></span>
+              </div>
+            </div>
+
+            <div class="sub-box">
+              <label class="row-field">
+                <span>雲端／本機 LLM（語音辨識、視覺校對與翻譯共用）</span>
+                <select id="set-cloud-provider">
+                  <option value="gemini">Google Gemini API</option>
+                  <option value="openAI">OpenAI / Ollama 相容 API</option>
+                </select>
+              </label>
+              <input id="set-gemini-key" type="password" placeholder="Gemini API Key（Windows DPAPI 加密儲存）" />
+              <input id="set-gemini-model" type="text" placeholder="gemini-2.5-flash" />
+              <input id="set-openai-key" type="password" placeholder="OpenAI API Key（可留空給本機 Ollama）" />
+              <input id="set-openai-model" type="text" placeholder="gpt-4o-mini-transcribe / qwen2.5" />
+              <input id="set-base-url" type="text" placeholder="自訂 Base URL（例如本機 Ollama: http://127.0.0.1:11434/v1）" />
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 2: Furigana & Appearance -->
+        <section id="tab-appearance" class="tab-pane">
+          <div class="form-section">
+            <h3>平假名與翻譯</h3>
+            <label class="row-field">
+              <span>平假名顯示方式</span>
+              <select id="set-furigana">
+                <option value="rubyAbove">漢字上方標註（ふりがな）</option>
+                <option value="fullLine">整行平假名拼音</option>
+                <option value="both">上方標註 ＋ 整行平假名</option>
+                <option value="off">關閉平假名標註</option>
+              </select>
+            </label>
+            <label class="check-field"><input id="set-kata" type="checkbox" /><span>片假名也標註平假名</span></label>
+            <label class="check-field"><input id="set-romaji" type="checkbox" /><span>顯示羅馬拼音 (Romaji)</span></label>
+            <label class="check-field"><input id="set-bilingual" type="checkbox" /><span>附加繁體中文翻譯</span></label>
+          </div>
+
+          <div class="form-section">
+            <h3>無邊框柔焦遮罩與字體外觀</h3>
+            <label class="row-field">
+              <span>色彩主題</span>
+              <select id="set-theme">
+                <option value="cinemaGold">電影白金（假名淡藍）</option>
+                <option value="sakuraInk">和風櫻墨（假名粉櫻）</option>
+                <option value="frostWhite">極簡霧白</option>
+                <option value="midnightCyan">深海冰藍</option>
+                <option value="highContrast">高對比字幕</option>
+              </select>
+            </label>
+            <label class="row-field">
+              <span>主字體大小：<strong id="lbl-font">24 px</strong></span>
+              <input id="set-font" type="range" min="14" max="44" step="1" value="24" />
+            </label>
+            <label class="check-field">
+              <input id="set-keep-blur" type="checkbox" checked />
+              <span>常駐柔焦遮住動畫瘋原中文字幕（雙擊字幕區透視 2.5 秒）</span>
+            </label>
+            <label class="row-field">
+              <span>柔焦輕微壓暗濃度：<strong id="lbl-bg-op">25%</strong></span>
+              <input id="set-bg-op" type="range" min="0" max="1" step="0.05" value="0.25" />
+            </label>
+            <label class="row-field">
+              <span>柔焦核心寬度：<strong id="lbl-cover-w">520 px</strong></span>
+              <input id="set-cover-w" type="range" min="260" max="860" step="20" value="520" />
+            </label>
+            <label class="row-field">
+              <span>柔焦核心高度：<strong id="lbl-cover-h">52 px</strong></span>
+              <input id="set-cover-h" type="range" min="36" max="130" step="2" value="52" />
+            </label>
+          </div>
+        </section>
+
+        <!-- Tab 3: Transcript History -->
+        <section id="tab-transcript" class="tab-pane">
+          <div class="transcript-toolbar">
+            <input id="transcript-search" type="text" placeholder="搜尋日文台詞、平假名或畫面中字…" />
+            <button id="btn-export-srt" class="primary-pill small">匯出 .srt</button>
+            <button id="btn-clear-history" class="ghost-pill small">清空</button>
+          </div>
+          <div id="transcript-list" class="transcript-list">
+            <div class="empty-note">尚無台詞紀錄 — 啟動「超前同步影院」後會自動保存每一句日文與平假名。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./renderer.js"></script>
+</body>
+</html>

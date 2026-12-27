@@ -1,0 +1,33 @@
+# macOS & Windows OS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+Desktop.ini
+
+# SwiftPM & Xcode (macos/)
+.build/
+.swiftpm/
+Package.resolved
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserdata/
+
+# Node.js / Electron / Build outputs (windows/)
+node_modules/
+dist/
+release/
+*.tsbuildinfo
+
+# Compiled bundles, installers & local media recordings
+*.app/
+*.exe
+*.msi
+*.dmg
+*.zip
+*.mov
+*.mp4
+*.log
+.env

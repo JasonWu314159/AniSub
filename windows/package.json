@@ -1,0 +1,75 @@
+{
+  "name": "anisub-windows",
+  "productName": "AniSub",
+  "version": "1.0.0",
+  "description": "AniSub for Windows — 巴哈姆特動畫瘋「超前緩衝・零延遲」日文平假名字幕與原生同步劇院",
+  "main": "dist/main/main.js",
+  "author": "Jason",
+  "license": "MIT",
+  "scripts": {
+    "build:ts": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
+    "copy:assets": "node Scripts/copy_assets.mjs",
+    "build": "npm run build:ts && npm run copy:assets",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:win-portable": "npm run build && electron-builder --win portable --x64",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "kuroshiro": "^1.2.0",
+    "kuroshiro-analyzer-kuromoji": "^1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.8.0"
+  },
+  "build": {
+    "appId": "com.jason.AniSub.Windows",
+    "productName": "AniSub",
+    "copyright": "Copyright © 2026 Jason",
+    "directories": {
+      "output": "release",
+      "buildResources": "Resources"
+    },
+    "files": [
+      "dist/**/*",
+      "Resources/**/*",
+      "Scripts/win_ocr_worker.ps1",
+      "Scripts/install_whisper.ps1",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "Scripts/win_ocr_worker.ps1",
+        "to": "scripts/win_ocr_worker.ps1"
+      },
+      {
+        "from": "Scripts/install_whisper.ps1",
+        "to": "scripts/install_whisper.ps1"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "Resources/icon.ico",
+      "artifactName": "AniSub-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AniSub 動畫瘋日文字幕"
+    }
+  }
+}
