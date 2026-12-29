@@ -136,3 +136,60 @@ export const DEFAULT_SETTINGS: AniSubSettings = {
   openAIModel: 'gpt-4o-mini-transcribe',
   cloudBaseURL: ''
 };
+
+export interface AppManagedPaths {
+  installDir: string;
+  execPath: string;
+  uninstallerPath: string | null;
+  roamingDataDir: string;
+  localDataDir: string;
+  whisperDir: string;
+  updateStagingDir: string;
+  userDocumentsDir: string;
+}
+
+export interface AppRuntimeInfo {
+  appName: string;
+  version: string;
+  publisher: string;
+  appId: string;
+  uninstallGuid: string;
+  arch: string;
+  platform: string;
+  isPackaged: boolean;
+  isInstalledBuild: boolean;
+  runningFromUnsafeLocation: boolean;
+  launchAtLogin: boolean;
+  canToggleLaunchAtLogin: boolean;
+  canUninstall: boolean;
+  officialReleasesUrl: string;
+  paths: AppManagedPaths;
+  settingsRecoveryNotice: string | null;
+}
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  status: 'upToDate' | 'updateAvailable' | 'noRelease' | 'error';
+  currentVersion: string;
+  latestVersion?: string;
+  releaseUrl: string;
+  releaseNotes?: string;
+  setupAssetName?: string;
+  setupDownloadUrl?: string;
+  expectedSha256?: string | null;
+  message: string;
+}
+
+export interface UpdateDownloadResult {
+  ok: boolean;
+  verifiedSha256?: string;
+  installerPath?: string;
+  launched?: boolean;
+  message: string;
+}
+
+export interface UninstallActionResult {
+  ok: boolean;
+  canceled?: boolean;
+  message: string;
+}

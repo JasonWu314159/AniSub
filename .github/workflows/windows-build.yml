@@ -1,0 +1,190 @@
+name: Windows Setup Build & Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-build.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+
+# IMPORTANT: This workflow ONLY builds, tests, verifies the Windows x64 Setup installer,
+# and uploads workflow artifacts. It NEVER auto-publishes a public GitHub Release.
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Compile TypeScript and copy renderer assets
+        run: npm run build
+
+      - name: Build single Windows x64 Setup installer
+        run: npm run dist:win
+
+      - name: Verify installer artifact & generate SHA-256 checksum
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $setup = Join-Path $PWD 'release\AniSub-Setup-x64.exe'
+          if (-not (Test-Path $setup)) {
+            throw "Missing expected installer artifact: $setup"
+          }
+          # Ensure no portable or stray loose installer binaries are produced
+          $exes = Get-ChildItem -Path (Join-Path $PWD 'release') -Filter '*.exe'
+          if ($exes.Count -ne 1 -or $exes[0].Name -ne 'AniSub-Setup-x64.exe') {
+            throw "Expected strictly one release installer (AniSub-Setup-x64.exe), found: $($exes.Name -join ', ')"
+          }
+          $hash = (Get-FileHash -Path $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$setup.sha256" -Value "$hash  AniSub-Setup-x64.exe" -Encoding Ascii
+          Write-Host "Built AniSub v$($pkg.version) -> AniSub-Setup-x64.exe (SHA-256: $hash)"
+
+      - name: Automated Windows Install, Upgrade, Normal Uninstall & Full Clean Smoke Test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $expectedVersion = $pkg.version
+          $guid = $pkg.build.nsis.guid
+
+          $setupSrc = Join-Path $PWD 'release\AniSub-Setup-x64.exe'
+          $setupCopy = Join-Path $env:TEMP 'AniSub-Setup-x64-ci-test.exe'
+          Copy-Item $setupSrc $setupCopy -Force
+
+          $installDir = Join-Path $env:LOCALAPPDATA 'Programs\AniSub'
+          $appExe = Join-Path $installDir 'AniSub.exe'
+          $uninstaller = Join-Path $installDir 'Uninstall AniSub.exe'
+          $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'AniSub.lnk'
+          $startMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'AniSub.lnk'
+          $candidateRegPaths = @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$guid",
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$guid}"
+          )
+          $roamingData = Join-Path $env:APPDATA 'AniSub'
+          $localData = Join-Path $env:LOCALAPPDATA 'AniSub'
+          $userDocSentinel = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'anisub-user-document-sentinel.srt'
+
+          function Resolve-UninstallRegPath {
+            foreach ($p in $candidateRegPaths) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+
+          function Wait-UntilRemoved([string]$targetPath, [int]$timeoutSec = 25) {
+            $deadline = (Get-Date).AddSeconds($timeoutSec)
+            while ((Test-Path $targetPath) -and ((Get-Date) -lt $deadline)) {
+              Start-Sleep -Milliseconds 400
+            }
+          }
+
+          function Assert-ShortcutTarget([string]$lnkPath, [string]$expectedTarget) {
+            if (-not (Test-Path $lnkPath)) { throw "Expected shortcut missing: $lnkPath" }
+            $wsh = New-Object -ComObject WScript.Shell
+            $sc = $wsh.CreateShortcut($lnkPath)
+            if ($sc.TargetPath.ToLowerInvariant() -ne $expectedTarget.ToLowerInvariant()) {
+              throw "Shortcut $lnkPath points to '$($sc.TargetPath)' instead of '$expectedTarget'"
+            }
+          }
+
+          try {
+            # 1. Clean per-user install + delete original setup copy
+            Write-Host '==> [Test 1] Silent per-user install into %LOCALAPPDATA%\Programs\AniSub...'
+            Start-Process -FilePath $setupCopy -ArgumentList '/S' -Wait
+            Remove-Item -Force $setupCopy
+
+            if (-not (Test-Path $appExe)) { throw "Installed app missing: $appExe" }
+            if (-not (Test-Path $uninstaller)) { throw "Uninstaller missing: $uninstaller" }
+            Assert-ShortcutTarget $desktopLnk $appExe
+            Assert-ShortcutTarget $startMenuLnk $appExe
+
+            $uninstallRegPath = Resolve-UninstallRegPath
+            if (-not $uninstallRegPath) { throw "Uninstall registry key not found for GUID $guid" }
+            $reg = Get-ItemProperty -Path $uninstallRegPath
+            if ($reg.DisplayName -ne 'AniSub') { throw "Unexpected DisplayName: $($reg.DisplayName)" }
+            if ($reg.DisplayVersion -ne $expectedVersion) { throw "Version mismatch: $($reg.DisplayVersion) != $expectedVersion" }
+            if ($reg.Publisher -ne 'Jason') { throw "Unexpected Publisher: $($reg.Publisher)" }
+
+            # 2. Seed user settings + simulate in-place upgrade (must preserve settings & avoid duplicates)
+            Write-Host '==> [Test 2] In-place upgrade preserves settings and prevents duplicate entries...'
+            New-Item -ItemType Directory -Force -Path $roamingData | Out-Null
+            $sentinelSettings = Join-Path $roamingData 'anisub-settings.json'
+            Set-Content -Path $sentinelSettings -Value '{"schemaVersion":1,"settings":{"lookAheadDelaySeconds":6}}' -Encoding UTF8
+
+            Start-Process -FilePath $setupSrc -ArgumentList '/S' -Wait
+            if (-not (Test-Path $sentinelSettings)) { throw 'Upgrade unexpectedly deleted user settings!' }
+            $matchingEntries = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+              Get-ItemProperty | Where-Object { $_.DisplayName -eq 'AniSub' }
+            if (($matchingEntries | Measure-Object).Count -ne 1) {
+              throw "Expected exactly 1 Installed Apps entry after upgrade, found $(($matchingEntries | Measure-Object).Count)"
+            }
+
+            # 3. Normal Uninstall: removes app, shortcuts, startup & Uninstall key, PRESERVES user data
+            Write-Host '==> [Test 3] Normal uninstall removes program & registry while preserving user data...'
+            New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'AniSub' -Value $appExe -Force | Out-Null
+            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+            Wait-UntilRemoved $appExe 25
+            Wait-UntilRemoved $uninstallRegPath 15
+
+            if (Test-Path $appExe) { throw 'App binary still present after normal uninstall!' }
+            if (Test-Path $desktopLnk) { throw 'Desktop shortcut still present after normal uninstall!' }
+            if (Test-Path $startMenuLnk) { throw 'Start Menu shortcut still present after normal uninstall!' }
+            if (Test-Path $uninstallRegPath) { throw 'Uninstall registry entry still present after normal uninstall!' }
+            $runVal = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'AniSub' -ErrorAction SilentlyContinue)
+            if ($null -ne $runVal) { throw 'Auto-start registry value was not removed by uninstaller!' }
+            if (-not (Test-Path $sentinelSettings)) { throw 'Normal uninstall must preserve user settings!' }
+
+            # 4. Reinstall + Full Clean (/S /FULLCLEAN): removes private App data, PRESERVES user Documents
+            Write-Host '==> [Test 4] Full uninstall (/FULLCLEAN) removes private App data and leaves User Documents intact...'
+            Start-Process -FilePath $setupSrc -ArgumentList '/S' -Wait
+            New-Item -ItemType Directory -Force -Path (Join-Path $localData 'whisper') | Out-Null
+            Set-Content -Path (Join-Path $localData 'whisper\dummy.txt') -Value 'test' -Encoding UTF8
+            Set-Content -Path $userDocSentinel -Value "1`n00:00:00,000 --> 00:00:01,000`nテスト" -Encoding UTF8
+
+            Start-Process -FilePath $uninstaller -ArgumentList '/S', '/FULLCLEAN' -Wait
+            Wait-UntilRemoved $appExe 25
+            Wait-UntilRemoved $roamingData 15
+            Wait-UntilRemoved $localData 15
+
+            if (Test-Path $roamingData) { throw "Full uninstall failed to remove $roamingData" }
+            if (Test-Path $localData) { throw "Full uninstall failed to remove $localData" }
+            if (-not (Test-Path $userDocSentinel)) { throw 'Full uninstall must NEVER delete user documents!' }
+
+            Write-Host '==> All Windows Installer / Upgrade / Uninstall smoke tests PASSED!' -ForegroundColor Green
+          } finally {
+            Remove-Item -Force $setupCopy -ErrorAction SilentlyContinue
+            Remove-Item -Force $userDocSentinel -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload Windows Setup & SHA-256 build artifacts (no public Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AniSub-Windows-Setup-x64
+          path: |
+            windows/release/AniSub-Setup-x64.exe
+            windows/release/AniSub-Setup-x64.exe.sha256
+          retention-days: 14
+          if-no-files-found: error

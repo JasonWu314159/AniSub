@@ -2,10 +2,12 @@ import {
   AnimeEpisodeItem,
   AnimePageMetadata,
   AniSubSettings,
+  AppRuntimeInfo,
   DEFAULT_SETTINGS,
   NormalizedRect,
   OverlayTheme,
   SubtitleLine,
+  UpdateCheckResult,
   WebVideoTelemetry
 } from '../shared/types.js';
 import type { AniSubBridgeAPI } from '../preload/ui-preload.js';
@@ -65,6 +67,8 @@ class AniSubRendererApp {
   private refinedCount = 0;
   private fallbackCount = 0;
   private history: SubtitleLine[] = [];
+  private appInfo: AppRuntimeInfo | null = null;
+  private latestUpdateCheck: UpdateCheckResult | null = null;
 
   private dragStart: { x: number; y: number; origX: number; origY: number } | null = null;
   private videoEngine: VideoDelayCanvasEngine;
@@ -78,7 +82,9 @@ class AniSubRendererApp {
 
   public async init(): Promise<void> {
     this.settings = await window.aniSubAPI.getSettings();
+    this.appInfo = await window.aniSubAPI.getAppInfo();
     this.syncSettingsToUI();
+    this.syncAppInfoToUI();
     this.bindDOMEvents();
     this.bindIPCEvents();
     this.applySubtitleStyle();
@@ -393,6 +399,86 @@ class AniSubRendererApp {
     $<HTMLInputElement>('transcript-search').oninput = () => this.renderTranscriptList();
     $('btn-export-srt').onclick = () => void window.aniSubAPI.exportSRT(this.history);
     $('btn-clear-history').onclick = () => void window.aniSubAPI.clearHistory();
+
+    // About & Management tab actions
+    $('btn-open-releases').onclick = () => {
+      void window.aniSubAPI.openOfficialReleases(this.latestUpdateCheck?.releaseUrl);
+    };
+
+    $('btn-check-updates').onclick = async () => {
+      const checkBtn = $<HTMLButtonElement>('btn-check-updates');
+      const dlBtn = $<HTMLButtonElement>('btn-download-update');
+      const statusEl = $('update-status-text');
+      const notesEl = $('update-release-notes');
+
+      checkBtn.disabled = true;
+      dlBtn.classList.add('hidden');
+      notesEl.classList.add('hidden');
+      statusEl.textContent = '正在透過 HTTPS 查詢官方 GitHub Releases…';
+      try {
+        const res = await window.aniSubAPI.checkForUpdates();
+        this.latestUpdateCheck = res;
+        statusEl.textContent = res.message;
+        if (res.releaseNotes) {
+          notesEl.textContent = res.releaseNotes;
+          notesEl.classList.remove('hidden');
+        }
+        if (res.status === 'updateAvailable' && res.setupDownloadUrl && res.expectedSha256) {
+          dlBtn.classList.remove('hidden');
+        }
+      } catch (err) {
+        statusEl.textContent = `檢查更新失敗：${err instanceof Error ? err.message : String(err)}`;
+      } finally {
+        checkBtn.disabled = false;
+      }
+    };
+
+    $('btn-download-update').onclick = async () => {
+      const check = this.latestUpdateCheck;
+      if (!check?.setupDownloadUrl) return;
+      const dlBtn = $<HTMLButtonElement>('btn-download-update');
+      const statusEl = $('update-status-text');
+      dlBtn.disabled = true;
+      statusEl.textContent = '正在下載官方安裝包並驗證 SHA-256 雜湊值，請稍候…';
+      try {
+        const res = await window.aniSubAPI.downloadAndApplyUpdate({
+          downloadUrl: check.setupDownloadUrl,
+          expectedSha256: check.expectedSha256 ?? null
+        });
+        statusEl.textContent = res.message;
+      } catch (err) {
+        statusEl.textContent = `下載更新失敗：${err instanceof Error ? err.message : String(err)}`;
+      } finally {
+        dlBtn.disabled = false;
+      }
+    };
+
+    $<HTMLInputElement>('set-launch-at-login').onchange = async (e) => {
+      const checkbox = e.target as HTMLInputElement;
+      const res = await window.aniSubAPI.setLaunchAtLogin(checkbox.checked);
+      checkbox.checked = res.launchAtLogin;
+      if (!res.ok && res.message) {
+        $('launch-at-login-status').textContent = res.message;
+      } else {
+        $('launch-at-login-status').textContent = res.launchAtLogin
+          ? '已開啟「登入 Windows 時自動啟動 AniSub」。'
+          : '已關閉開機自動啟動。';
+      }
+    };
+
+    $('btn-quit-app').onclick = () => {
+      void window.aniSubAPI.requestAppExit();
+    };
+
+    $('btn-uninstall-normal').onclick = async () => {
+      const res = await window.aniSubAPI.requestUninstall(false);
+      $('uninstall-status-text').textContent = res.message;
+    };
+
+    $('btn-uninstall-full').onclick = async () => {
+      const res = await window.aniSubAPI.requestUninstall(true);
+      $('uninstall-status-text').textContent = res.message;
+    };
   }
 
   private bindIPCEvents(): void {
@@ -468,6 +554,7 @@ class AniSubRendererApp {
       else void this.exitTheater();
     });
     window.aniSubAPI.onOpenSettingsShortcut(() => this.openSettingsModal());
+    window.aniSubAPI.onOpenManagementTab(() => this.openSettingsModal('about'));
   }
 
   private async enterTheater(): Promise<void> {
@@ -889,9 +976,50 @@ class AniSubRendererApp {
     $('lbl-cover-h').textContent = `${Math.round(s.frostedCoverHeight)} px`;
   }
 
-  private openSettingsModal(): void {
+  private syncAppInfoToUI(): void {
+    const info = this.appInfo;
+    if (!info) return;
+    $('about-app-name').textContent = `${info.appName}（發行者：${info.publisher}）`;
+    $('about-app-version').textContent = `v${info.version}`;
+    $('about-app-env').textContent = `${info.platform} / ${info.arch} · ${info.isInstalledBuild ? '正式安裝版' : '開發／未安裝模式'}`;
+    $('about-install-dir').textContent = info.paths.installDir;
+    $('about-roaming-dir').textContent = info.paths.roamingDataDir;
+    $('about-local-dir').textContent = info.paths.localDataDir;
+    $('about-unsafe-warning').classList.toggle('hidden', !info.runningFromUnsafeLocation);
+
+    const autoStartEl = $<HTMLInputElement>('set-launch-at-login');
+    autoStartEl.checked = info.launchAtLogin;
+    autoStartEl.disabled = !info.canToggleLaunchAtLogin;
+
+    const btnUnNormal = $<HTMLButtonElement>('btn-uninstall-normal');
+    const btnUnFull = $<HTMLButtonElement>('btn-uninstall-full');
+    btnUnNormal.disabled = !info.canUninstall;
+    btnUnFull.disabled = !info.canUninstall;
+    if (!info.canUninstall) {
+      $('uninstall-status-text').textContent =
+        '目前為開發模式或尚未透過正式安裝包安裝；使用 AniSub-Setup-x64.exe 安裝後即可從此處或 Windows 系統設定解除安裝。';
+    }
+  }
+
+  private selectSettingsTab(tabName: string): void {
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLButtonElement).dataset.tab === tabName);
+    });
+    document.querySelectorAll('.tab-pane').forEach((p) => {
+      p.classList.toggle('active', p.id === `tab-${tabName}`);
+    });
+  }
+
+  private openSettingsModal(initialTab?: string): void {
     this.syncSettingsToUI();
     this.renderTranscriptList();
+    if (initialTab) {
+      this.selectSettingsTab(initialTab);
+    }
+    void window.aniSubAPI.getAppInfo().then((info) => {
+      this.appInfo = info;
+      this.syncAppInfoToUI();
+    });
     $('settings-modal').classList.remove('hidden');
   }
 

@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AniSubSettings, AnimeEpisodeItem, SubtitleLine } from '../shared/types';
+import {
+  AniSubSettings,
+  AnimeEpisodeItem,
+  AppRuntimeInfo,
+  SubtitleLine,
+  UninstallActionResult,
+  UpdateCheckResult,
+  UpdateDownloadResult
+} from '../shared/types';
 
 export interface AniSubBridgeAPI {
   // Navigation & Browser
@@ -32,6 +40,18 @@ export interface AniSubBridgeAPI {
   loadSRTFile(filePath: string): Promise<{ ok: boolean; cueCount?: number; error?: string }>;
   clearHistory(): Promise<void>;
 
+  // App Management, Updates & Uninstallation
+  getAppInfo(): Promise<AppRuntimeInfo>;
+  setLaunchAtLogin(enabled: boolean): Promise<{ ok: boolean; launchAtLogin: boolean; message?: string }>;
+  openOfficialReleases(url?: string): Promise<void>;
+  checkForUpdates(): Promise<UpdateCheckResult>;
+  downloadAndApplyUpdate(payload: {
+    downloadUrl: string;
+    expectedSha256: string | null;
+  }): Promise<UpdateDownloadResult>;
+  requestAppExit(): Promise<{ canceled: boolean }>;
+  requestUninstall(fullClean: boolean): Promise<UninstallActionResult>;
+
   // Look-ahead OCR frame submission from Theater Canvas (bottom 21% strip PNG base64)
   submitOCRStrip(payload: { captureTime: number; pngBase64: string }): void;
 
@@ -46,6 +66,7 @@ export interface AniSubBridgeAPI {
   onToastError(cb: (msg: string | null) => void): () => void;
   onToggleTheaterShortcut(cb: () => void): () => void;
   onOpenSettingsShortcut(cb: () => void): () => void;
+  onOpenManagementTab(cb: () => void): () => void;
 }
 
 const api: AniSubBridgeAPI = {
@@ -76,6 +97,14 @@ const api: AniSubBridgeAPI = {
   loadSRTFile: (filePath) => ipcRenderer.invoke('anisub:load-srt', filePath),
   clearHistory: () => ipcRenderer.invoke('anisub:clear-history'),
 
+  getAppInfo: () => ipcRenderer.invoke('anisub:get-app-info'),
+  setLaunchAtLogin: (enabled) => ipcRenderer.invoke('anisub:set-launch-at-login', enabled),
+  openOfficialReleases: (url) => ipcRenderer.invoke('anisub:open-releases', url),
+  checkForUpdates: () => ipcRenderer.invoke('anisub:check-updates'),
+  downloadAndApplyUpdate: (payload) => ipcRenderer.invoke('anisub:download-update', payload),
+  requestAppExit: () => ipcRenderer.invoke('anisub:request-exit'),
+  requestUninstall: (fullClean) => ipcRenderer.invoke('anisub:request-uninstall', fullClean),
+
   submitOCRStrip: (payload) => ipcRenderer.send('anisub:ocr-strip', payload),
 
   onStateSnapshot: (cb) => subscribe('anisub:state-snapshot', cb),
@@ -87,7 +116,8 @@ const api: AniSubBridgeAPI = {
   onHistoryUpdate: (cb) => subscribe('anisub:history-update', cb),
   onToastError: (cb) => subscribe('anisub:toast-error', cb),
   onToggleTheaterShortcut: (cb) => subscribe('anisub:shortcut-toggle-theater', cb),
-  onOpenSettingsShortcut: (cb) => subscribe('anisub:shortcut-open-settings', cb)
+  onOpenSettingsShortcut: (cb) => subscribe('anisub:shortcut-open-settings', cb),
+  onOpenManagementTab: (cb) => subscribe('anisub:open-management-tab', cb)
 };
 
 function subscribe<T>(channel: string, cb: (data: T) => void): () => void {

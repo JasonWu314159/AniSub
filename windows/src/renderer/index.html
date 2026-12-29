@@ -190,6 +190,7 @@
           <button class="tab-btn active" data-tab="engine">超前同步與引擎</button>
           <button class="tab-btn" data-tab="appearance">平假名與外觀</button>
           <button class="tab-btn" data-tab="transcript">本集逐字稿</button>
+          <button class="tab-btn" data-tab="about">關於與管理</button>
         </div>
         <button id="btn-close-settings" class="icon-btn">✕</button>
       </div>
@@ -352,6 +353,63 @@
           </div>
           <div id="transcript-list" class="transcript-list">
             <div class="empty-note">尚無台詞紀錄 — 啟動「超前同步影院」後會自動保存每一句日文與平假名。</div>
+          </div>
+        </section>
+
+        <!-- Tab 4: About, Updates, Auto-Start, Exit & Safe Uninstall -->
+        <section id="tab-about" class="tab-pane">
+          <div class="form-section">
+            <h3>應用程式資訊</h3>
+            <div class="info-grid">
+              <div class="info-row"><span class="info-key">應用程式名稱</span><strong id="about-app-name">AniSub</strong></div>
+              <div class="info-row"><span class="info-key">目前版本</span><strong id="about-app-version">v1.0.0</strong></div>
+              <div class="info-row"><span class="info-key">執行環境</span><span id="about-app-env">Windows x64</span></div>
+              <div class="info-row"><span class="info-key">安裝路徑</span><code id="about-install-dir" class="path-code">-</code></div>
+              <div class="info-row"><span class="info-key">設定與快取目錄</span><code id="about-roaming-dir" class="path-code">-</code></div>
+              <div class="info-row"><span class="info-key">本機元件與更新暫存</span><code id="about-local-dir" class="path-code">-</code></div>
+            </div>
+            <div id="about-unsafe-warning" class="inline-warning hidden">
+              偵測到程式正在下載或暫存資料夾中執行。建議下載並執行官方 AniSub-Setup-x64.exe 安裝至正式目錄，安裝完成後即可刪除原始安裝包。
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>版本更新與官方發行頁</h3>
+            <div class="action-row">
+              <button id="btn-check-updates" class="primary-pill small">檢查官方新版本</button>
+              <button id="btn-open-releases" class="ghost-pill small">前往官方 GitHub Releases</button>
+              <button id="btn-download-update" class="primary-pill small hidden">下載驗證並啟動升級</button>
+            </div>
+            <div id="update-status-text" class="hint-text">僅自官方 GitHub Releases（HTTPS）查詢，自動下載前會驗證 SHA-256 雜湊值。</div>
+            <pre id="update-release-notes" class="release-notes hidden"></pre>
+          </div>
+
+          <div class="form-section">
+            <h3>啟動與退出行為</h3>
+            <label class="check-field">
+              <input id="set-launch-at-login" type="checkbox" />
+              <span>登入 Windows 時自動啟動 AniSub（預設關閉，僅於正式安裝版生效）</span>
+            </label>
+            <div id="launch-at-login-status" class="hint-text">
+              按下視窗右上角「×」或下方「結束應用程式」，皆會完整停止背景視窗、延遲音訊、WinRT OCR 與 Whisper 子程序並真正退出（不會縮到背景常駐）。
+            </div>
+            <div class="action-row">
+              <button id="btn-quit-app" class="danger-pill small">結束應用程式</button>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <h3>解除安裝與資料清理</h3>
+            <div class="hint-text">
+              所有解除安裝皆由官方安裝工具建立的解除安裝程式安全執行，並完整支援 Windows「設定 → 應用程式 → 已安裝的應用程式」。<br />
+              • <strong>一般解除安裝</strong>：移除程式、桌面與開始功能表捷徑及開機自啟項目，<strong>保留</strong>設定、登入資料與本機 Whisper 模型。<br />
+              • <strong>完整卸載</strong>：經明確確認後額外移除 AniSub 專屬私有目錄，<strong>不會</strong>刪除您自行匯出或建立的 .srt 等個人文件。
+            </div>
+            <div class="action-row">
+              <button id="btn-uninstall-normal" class="ghost-pill small">一般解除安裝（保留設定）</button>
+              <button id="btn-uninstall-full" class="danger-outline-pill small">完整卸載並清除 App 私有資料</button>
+            </div>
+            <div id="uninstall-status-text" class="hint-text"></div>
           </div>
         </section>
       </div>

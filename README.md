@@ -28,11 +28,13 @@ open AniSub.app
 ```
 詳細說明請見 [macos/README.md](macos/README.md)。
 
-### Windows 版（Windows 10 / 11 x64，需 Node.js 20+）
-在 Windows 上直接雙擊 `windows\Scripts\build_windows.bat` 即可編譯並打包 `.exe` 安裝檔與免安裝版，或執行：
+### Windows 版（Windows 10 / 11 x64）
+- **一般使用者**：請至 [GitHub Releases](https://github.com/JasonWu314159/AniSub/releases) 下載單一安裝包 **`AniSub-Setup-x64.exe`**（勿下載 `Source code` 壓縮檔），雙擊安裝至 `%LOCALAPPDATA%\Programs\AniSub`，安裝完成後即可刪除原始安裝包；支援原地升級、App 內與 Windows 系統設定解除安裝（可選保留資料或完整清除 App 私有目錄）。
+- **開發者本機打包**（需 Node.js 20+）：在 Windows 上執行 `windows\Scripts\build_windows.bat` 或 `windows\Scripts\build_windows.ps1`，將產生 `windows\release\AniSub-Setup-x64.exe` 與 `.sha256` 校驗檔；開發啟動可執行：
 ```powershell
 cd windows
 npm install
+npm test
 npm start
 ```
-詳細說明請見 [windows/README.md](windows/README.md)。
+詳細安裝、更新與解除安裝說明請見 [windows/README.md](windows/README.md)。

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,6 +35,27 @@ const {
 } = await import('../src/main/subtitle-refiner.ts');
 const { cleanWhisperHallucinations, encodeWav16kMono, SpeechChunkSegmenter } = await import('../src/main/asr-engine.ts');
 const { exportLinesToSRT, parseSRTOrVTT } = await import('../src/main/srt-utils.ts');
+const {
+  SETTINGS_BACKUP_FILENAME,
+  SETTINGS_FILENAME,
+  SETTINGS_SCHEMA_VERSION,
+  SettingsStore,
+  migrateSettingsPayload
+} = await import('../src/main/settings-store.ts');
+const {
+  APP_UNINSTALL_GUID,
+  SETUP_FILENAME_X64,
+  UNINSTALL_FULL_CLEAN_ARG,
+  buildUninstallArgs,
+  compareSemver,
+  computeFileSha256,
+  extractAssetSha256,
+  isApprovedReleaseDownloadURL,
+  isApprovedReleasesPageURL,
+  isRunningFromTempOrDownloads,
+  parseSha256Text,
+  resolveAppManagedPaths
+} = await import('../src/main/app-management.ts');
 
 test('Furigana okurigana splitter matches macOS AniSub accuracy (5/5 cases)', () => {
   const fmt = (segs) => segs.map((s) => (s.hiragana ? `${s.surface}[${s.hiragana}]` : s.surface)).join('');
@@ -127,4 +150,169 @@ test('VAD SpeechChunkSegmenter, WAV encoder, hallucination filter, and SRT round
 
   const srtOut = exportLinesToSRT([cues[0].line], false, false);
   assert.ok(srtOut.includes('00:00:00,000 -->') && srtOut.includes('おはよう！'));
+});
+
+test('SettingsStore migrates legacy v0 settings, clamps invalid values, and auto-recovers from corrupted JSON via .bak', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anisub-settings-test-'));
+  const plainCipher = {
+    isAvailable: () => true,
+    encrypt: (s) => 'plain:' + Buffer.from(s, 'utf8').toString('base64'),
+    decrypt: (s) => (s.startsWith('plain:') ? Buffer.from(s.slice(6), 'base64').toString('utf8') : '')
+  };
+
+  try {
+    // 1. Legacy v0 settings (no schemaVersion) + out-of-range delay -> migrates cleanly & preserves user preferences
+    const settingsPath = path.join(tmpDir, SETTINGS_FILENAME);
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        settings: {
+          lookAheadDelaySeconds: 99,
+          overlayFontSize: 30,
+          overlayTheme: 'sakuraInk'
+        },
+        encryptedKeys: {
+          gemini: plainCipher.encrypt('test-key-123')
+        }
+      }),
+      'utf8'
+    );
+
+    const store1 = new SettingsStore(tmpDir, plainCipher);
+    const s1 = store1.get();
+    assert.equal(s1.lookAheadDelaySeconds, 8.0); // Clamped safely
+    assert.equal(s1.overlayFontSize, 30);
+    assert.equal(s1.overlayTheme, 'sakuraInk');
+    assert.equal(s1.geminiAPIKey, 'test-key-123');
+
+    const persisted = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.equal(persisted.schemaVersion, SETTINGS_SCHEMA_VERSION);
+
+    // 2. Subsequent update creates rolling .bak backup
+    store1.update({ overlayFontSize: 34 });
+    const backupPath = path.join(tmpDir, SETTINGS_BACKUP_FILENAME);
+    assert.ok(fs.existsSync(backupPath));
+
+    // 3. Corrupt primary settings JSON -> store automatically recovers from .bak and retains .corrupt-* copy
+    fs.writeFileSync(settingsPath, '{broken json!!!', 'utf8');
+    const store2 = new SettingsStore(tmpDir, plainCipher);
+    assert.equal(store2.get().overlayTheme, 'sakuraInk');
+    assert.equal(store2.get().geminiAPIKey, 'test-key-123');
+    assert.ok(store2.getRecoveryNotice()?.includes('備份還原'));
+    const corruptFiles = fs.readdirSync(tmpDir).filter((f) => f.includes('.corrupt-'));
+    assert.equal(corruptFiles.length, 1);
+
+    // Pure migration guard rejects non-object payloads
+    assert.throws(() => migrateSettingsPayload(['bad']));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('App management enforces approved HTTPS release origins, SHA-256 verification, semver, and safe paths', async () => {
+  assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemver('1.0.0', 'v1.1.0'), -1);
+  assert.equal(compareSemver('1.2.0', '1.1.9'), 1);
+
+  assert.equal(
+    isApprovedReleaseDownloadURL('https://github.com/JasonWu314159/AniSub/releases/download/v1.1.0/AniSub-Setup-x64.exe'),
+    true
+  );
+  assert.equal(
+    isApprovedReleaseDownloadURL('https://github.com/JasonWu314159/AniSub/releases/download/v1.1.0/AniSub-Setup-x64.exe.sha256'),
+    true
+  );
+  assert.equal(
+    isApprovedReleaseDownloadURL('http://github.com/JasonWu314159/AniSub/releases/download/v1.1.0/AniSub-Setup-x64.exe'),
+    false
+  );
+  assert.equal(
+    isApprovedReleaseDownloadURL('https://evil.example.com/AniSub-Setup-x64.exe'),
+    false
+  );
+  assert.equal(
+    isApprovedReleaseDownloadURL('https://github.com/JasonWu314159/AniSub/releases/download/v1.1.0/other.exe'),
+    false
+  );
+  assert.equal(isApprovedReleasesPageURL('https://github.com/JasonWu314159/AniSub/releases'), true);
+  assert.equal(isApprovedReleasesPageURL('https://evil.example.com/releases'), false);
+
+  const sampleHash = 'a'.repeat(64);
+  assert.equal(parseSha256Text(`${sampleHash}  ${SETUP_FILENAME_X64}\n`), sampleHash);
+  assert.equal(parseSha256Text(`${sampleHash}\n`), sampleHash);
+  assert.equal(parseSha256Text(`${sampleHash}  other-file.exe`), null);
+  assert.equal(extractAssetSha256({ name: SETUP_FILENAME_X64, digest: `sha256:${sampleHash.toUpperCase()}` }), sampleHash);
+  assert.equal(extractAssetSha256({ name: SETUP_FILENAME_X64 }, `${sampleHash} *${SETUP_FILENAME_X64}`), sampleHash);
+
+  assert.deepEqual(buildUninstallArgs(false), []);
+  assert.deepEqual(buildUninstallArgs(true), [UNINSTALL_FULL_CLEAN_ARG]);
+
+  assert.equal(isRunningFromTempOrDownloads('C:\\Users\\Jason\\Downloads\\AniSub\\AniSub.exe', true), true);
+  assert.equal(isRunningFromTempOrDownloads('C:\\Users\\Jason\\AppData\\Local\\Temp\\AniSub.exe', true), true);
+  assert.equal(isRunningFromTempOrDownloads('C:\\Users\\Jason\\AppData\\Local\\Programs\\AniSub\\AniSub.exe', true), false);
+  assert.equal(isRunningFromTempOrDownloads('C:\\Users\\Jason\\Downloads\\dev\\electron.exe', false), false);
+
+  const paths = resolveAppManagedPaths({
+    execPath: 'C:\\Users\\Jason\\AppData\\Local\\Programs\\AniSub\\AniSub.exe',
+    isPackaged: true,
+    appDataDir: 'C:\\Users\\Jason\\AppData\\Roaming',
+    localAppDataDir: 'C:\\Users\\Jason\\AppData\\Local',
+    documentsDir: 'C:\\Users\\Jason\\Documents'
+  });
+  assert.ok(paths.roamingDataDir.endsWith('AniSub'));
+  assert.ok(paths.localDataDir.endsWith('AniSub'));
+  assert.notEqual(paths.userDocumentsDir, paths.roamingDataDir);
+
+  // Verify real file SHA-256 helper
+  const tmpFile = path.join(os.tmpdir(), `anisub-hash-test-${Date.now()}.txt`);
+  try {
+    fs.writeFileSync(tmpFile, 'AniSub', 'utf8');
+    const digest = await computeFileSha256(tmpFile);
+    assert.equal(digest.length, 64);
+    assert.match(digest, /^[0-9a-f]{64}$/);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});
+
+test('Windows packaging config, NSIS script, PowerShell scripts, and CI workflow stay aligned with AGENTS.md', () => {
+  const winRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(winRoot, 'package.json'), 'utf8'));
+
+  // Strictly ONE x64 NSIS Setup installer (<AppName>-Setup-x64.exe), no portable target
+  assert.deepEqual(pkg.build.win.target, [{ target: 'nsis', arch: ['x64'] }]);
+  assert.equal(pkg.build.win.artifactName, 'AniSub-Setup-${arch}.${ext}');
+  assert.equal(pkg.scripts['dist:win-portable'], undefined);
+
+  // Minimum-privilege per-user NSIS defaults + stable GUID + non-destructive default uninstall
+  assert.equal(pkg.build.nsis.unicode, true);
+  assert.equal(pkg.build.nsis.oneClick, false);
+  assert.equal(pkg.build.nsis.perMachine, false);
+  assert.equal(pkg.build.nsis.allowElevation, false);
+  assert.equal(pkg.build.nsis.guid, APP_UNINSTALL_GUID);
+  assert.equal(pkg.build.nsis.uninstallDisplayName, 'AniSub');
+  assert.equal(pkg.build.nsis.createDesktopShortcut, true);
+  assert.equal(pkg.build.nsis.createStartMenuShortcut, true);
+  assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
+  assert.equal(pkg.build.nsis.include, 'Scripts/installer.nsh');
+
+  // UTF-8 BOM check on NSIS & PowerShell scripts containing Chinese text
+  for (const rel of ['Scripts/installer.nsh', 'Scripts/install_whisper.ps1', 'Scripts/build_windows.ps1']) {
+    const rawBuf = fs.readFileSync(path.join(winRoot, rel));
+    assert.equal(rawBuf[0], 0xef, `${rel} must start with UTF-8 BOM`);
+    assert.equal(rawBuf[1], 0xbb, `${rel} must start with UTF-8 BOM`);
+    assert.equal(rawBuf[2], 0xbf, `${rel} must start with UTF-8 BOM`);
+  }
+
+  const nsh = fs.readFileSync(path.join(winRoot, 'Scripts/installer.nsh'), 'utf8');
+  assert.ok(nsh.includes(APP_UNINSTALL_GUID));
+  assert.ok(nsh.includes('${IfNot} ${isUpdated}'));
+  assert.ok(nsh.includes('${StdUtils.TestParameter} $R9 "FULLCLEAN"'));
+  assert.ok(nsh.includes('IfRebootFlag'));
+
+  const ciPath = path.resolve(winRoot, '..', '.github', 'workflows', 'windows-build.yml');
+  const ci = fs.readFileSync(ciPath, 'utf8');
+  assert.ok(ci.includes('AniSub-Setup-x64.exe'));
+  assert.ok(!ci.includes('gh release create'));
+  assert.ok(!ci.includes('softprops/action-gh-release'));
 });

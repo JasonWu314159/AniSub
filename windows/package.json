@@ -6,13 +6,17 @@
   "main": "dist/main/main.js",
   "author": "Jason",
   "license": "MIT",
+  "homepage": "https://github.com/JasonWu314159/AniSub",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JasonWu314159/AniSub.git"
+  },
   "scripts": {
     "build:ts": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "copy:assets": "node Scripts/copy_assets.mjs",
     "build": "npm run build:ts && npm run copy:assets",
     "start": "npm run build && electron .",
-    "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:win-portable": "npm run build && electron-builder --win portable --x64",
+    "dist:win": "npm run build && electron-builder --win nsis --x64",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
@@ -36,11 +40,15 @@
     "files": [
       "dist/**/*",
       "Resources/**/*",
-      "Scripts/win_ocr_worker.ps1",
-      "Scripts/install_whisper.ps1",
-      "package.json"
+      "package.json",
+      "!AGENTS.md",
+      "!tests/**/*"
     ],
     "extraResources": [
+      {
+        "from": "Resources/icon.ico",
+        "to": "icon.ico"
+      },
       {
         "from": "Scripts/win_ocr_worker.ps1",
         "to": "scripts/win_ocr_worker.ps1"
@@ -54,22 +62,34 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
-        },
-        {
-          "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "Resources/icon.ico",
-      "artifactName": "AniSub-${version}-${arch}-${target}.${ext}"
+      "artifactName": "AniSub-Setup-${arch}.${ext}"
     },
     "nsis": {
+      "unicode": true,
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
+      "guid": "8b5d2b3c-6d7a-4f3b-9e6c-1f2a4c7d8e90",
+      "uninstallDisplayName": "AniSub",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "AniSub 動畫瘋日文字幕"
+      "menuCategory": false,
+      "shortcutName": "AniSub",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "Scripts/installer.nsh",
+      "installerLanguages": [
+        "zh_TW",
+        "en_US"
+      ],
+      "language": "1028"
     }
   }
 }

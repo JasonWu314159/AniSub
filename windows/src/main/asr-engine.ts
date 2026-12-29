@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { ChildProcess, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -187,6 +187,8 @@ export class WindowsASREngine {
   private running = false;
   private queue: TimedSpeechChunk[] = [];
   private processing = false;
+  private activeChildProcess: ChildProcess | null = null;
+  private activeFetchController: AbortController | null = null;
   private settingsGetter: () => AniSubSettings;
   private onResult: (ev: ASRResultEvent) => void;
   private onError: (msg: string) => void;
@@ -209,13 +211,34 @@ export class WindowsASREngine {
 
   public stop(): void {
     this.running = false;
+    this.abortActiveWork();
     this.segmenter.reset();
     this.queue = [];
   }
 
   public resetForSeek(): void {
+    this.abortActiveWork();
     this.segmenter.reset();
     this.queue = [];
+  }
+
+  private abortActiveWork(): void {
+    if (this.activeFetchController) {
+      try {
+        this.activeFetchController.abort();
+      } catch {
+        // Ignore
+      }
+      this.activeFetchController = null;
+    }
+    if (this.activeChildProcess) {
+      try {
+        this.activeChildProcess.kill();
+      } catch {
+        // Ignore
+      }
+      this.activeChildProcess = null;
+    }
   }
 
   public appendPCM(samples: Float32Array, captureTime: number): void {
@@ -295,15 +318,19 @@ export class WindowsASREngine {
     fs.writeFileSync(tmpWav, wav);
     try {
       const stdout = await new Promise<string>((resolve, reject) => {
-        execFile(
+        const child = execFile(
           exe,
           ['-m', model, '-f', tmpWav, '-l', 'ja', '-nt', '-np', '--no-fallback'],
           { timeout: 12000, windowsHide: true },
           (err, out) => {
+            if (this.activeChildProcess === child) {
+              this.activeChildProcess = null;
+            }
             if (err) reject(err);
             else resolve(out);
           }
         );
+        this.activeChildProcess = child;
       });
       const text = cleanWhisperHallucinations(stdout);
       return text ? { text } : null;
@@ -323,13 +350,23 @@ export class WindowsASREngine {
     form.append('language', 'ja');
     form.append('response_format', 'json');
 
-    const resp = await fetch(url, { method: 'POST', body: form });
-    if (!resp.ok) {
-      throw new Error(`本機 Whisper HTTP Server 錯誤 (${resp.status})`);
+    const controller = new AbortController();
+    this.activeFetchController = controller;
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const resp = await fetch(url, { method: 'POST', body: form, signal: controller.signal });
+      if (!resp.ok) {
+        throw new Error(`本機 Whisper HTTP Server 錯誤 (${resp.status})`);
+      }
+      const json = (await resp.json()) as { text?: string };
+      const text = cleanWhisperHallucinations(json.text ?? '');
+      return text ? { text } : null;
+    } finally {
+      clearTimeout(timeout);
+      if (this.activeFetchController === controller) {
+        this.activeFetchController = null;
+      }
     }
-    const json = (await resp.json()) as { text?: string };
-    const text = cleanWhisperHallucinations(json.text ?? '');
-    return text ? { text } : null;
   }
 
   private async transcribeCloudAPI(
@@ -350,44 +387,55 @@ export class WindowsASREngine {
       const genConfig: Record<string, unknown> = { temperature: 0.1 };
       if (model.includes('2.5')) genConfig.thinkingConfig = { thinkingBudget: 0 };
 
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } }
-              ]
-            }
-          ],
-          generationConfig: genConfig
-        })
-      });
-      if (!resp.ok) throw new Error(`Gemini 語音辨識錯誤 (${resp.status})`);
-      const json = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const raw = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() ?? '';
-      if (!raw) return null;
+      const controller = new AbortController();
+      this.activeFetchController = controller;
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } }
+                ]
+              }
+            ],
+            generationConfig: genConfig
+          })
+        });
+        if (!resp.ok) throw new Error(`Gemini 語音辨識錯誤 (${resp.status})`);
+        const json = (await resp.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const raw = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() ?? '';
+        if (!raw) return null;
 
-      if (cfg.bilingualEnabled) {
-        const cleaned = raw.replace(/^```json\s*|\s*```$/g, '').trim();
-        try {
-          const parsed = JSON.parse(cleaned) as { ja?: string; zh?: string };
-          const ja = cleanWhisperHallucinations(parsed.ja ?? '');
-          return ja ? { text: ja, translatedText: parsed.zh?.trim() || undefined } : null;
-        } catch {
-          const ja = cleanWhisperHallucinations(raw);
-          return ja ? { text: ja } : null;
+        if (cfg.bilingualEnabled) {
+          const cleaned = raw.replace(/^```json\s*|\s*```$/g, '').trim();
+          try {
+            const parsed = JSON.parse(cleaned) as { ja?: string; zh?: string };
+            const ja = cleanWhisperHallucinations(parsed.ja ?? '');
+            return ja ? { text: ja, translatedText: parsed.zh?.trim() || undefined } : null;
+          } catch {
+            const ja = cleanWhisperHallucinations(raw);
+            return ja ? { text: ja } : null;
+          }
+        }
+        const ja = cleanWhisperHallucinations(raw);
+        return ja ? { text: ja } : null;
+      } finally {
+        clearTimeout(timeout);
+        if (this.activeFetchController === controller) {
+          this.activeFetchController = null;
         }
       }
-      const ja = cleanWhisperHallucinations(raw);
-      return ja ? { text: ja } : null;
     } else {
       const key = cfg.openAIAPIKey.trim();
       const root = (cfg.cloudBaseURL.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -403,11 +451,21 @@ export class WindowsASREngine {
 
       const headers: Record<string, string> = {};
       if (key) headers.Authorization = `Bearer ${key}`;
-      const resp = await fetch(url, { method: 'POST', headers, body: form });
-      if (!resp.ok) throw new Error(`OpenAI 語音辨識錯誤 (${resp.status})`);
-      const json = (await resp.json()) as { text?: string };
-      const ja = cleanWhisperHallucinations(json.text ?? '');
-      return ja ? { text: ja } : null;
+      const controller = new AbortController();
+      this.activeFetchController = controller;
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const resp = await fetch(url, { method: 'POST', headers, body: form, signal: controller.signal });
+        if (!resp.ok) throw new Error(`OpenAI 語音辨識錯誤 (${resp.status})`);
+        const json = (await resp.json()) as { text?: string };
+        const ja = cleanWhisperHallucinations(json.text ?? '');
+        return ja ? { text: ja } : null;
+      } finally {
+        clearTimeout(timeout);
+        if (this.activeFetchController === controller) {
+          this.activeFetchController = null;
+        }
+      }
     }
   }
 }

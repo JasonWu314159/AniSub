@@ -133,10 +133,22 @@ export function cleanLLMOutput(original: string, candidate: string | null, allow
 
 export class VisionGuidedSubtitleRefiner {
   private inFlight = new Set<string>();
+  private activeControllers = new Set<AbortController>();
   private readonly furigana: JapaneseFuriganaService;
 
   constructor(furigana: JapaneseFuriganaService) {
     this.furigana = furigana;
+  }
+
+  public abortAll(): void {
+    for (const c of this.activeControllers) {
+      try {
+        c.abort();
+      } catch {
+        // Ignore
+      }
+    }
+    this.activeControllers.clear();
   }
 
   public async refine(params: {
@@ -283,6 +295,7 @@ export class VisionGuidedSubtitleRefiner {
     baseURL: string;
   }): Promise<string | null> {
     const controller = new AbortController();
+    this.activeControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), 2400);
     try {
       if (opts.provider === 'gemini' && (!opts.baseURL || opts.baseURL.includes('googleapis.com')) && opts.apiKey) {
@@ -347,6 +360,7 @@ export class VisionGuidedSubtitleRefiner {
       return null;
     } finally {
       clearTimeout(timer);
+      this.activeControllers.delete(controller);
     }
   }
 }
