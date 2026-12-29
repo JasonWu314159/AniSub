@@ -114,10 +114,15 @@ jobs:
           try {
             # 1. Clean per-user install + delete original setup copy
             Write-Host '==> [Test 1] Silent per-user install into %LOCALAPPDATA%\Programs\AniSub...'
-            Start-Process -FilePath $setupCopy -ArgumentList '/S' -Wait
+            $installProc = Start-Process -FilePath $setupCopy -ArgumentList '/S' -Wait -PassThru
+            Write-Host "    Setup exit code: $($installProc.ExitCode)"
             Remove-Item -Force $setupCopy
 
-            if (-not (Test-Path $appExe)) { throw "Installed app missing: $appExe" }
+            if (-not (Test-Path $appExe)) {
+              Write-Host "LocalAppData\Programs contents:"
+              Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs') -ErrorAction SilentlyContinue | Format-Table Name, FullName
+              throw "Installed app missing: $appExe (exit code $($installProc.ExitCode))"
+            }
             if (-not (Test-Path $uninstaller)) { throw "Uninstaller missing: $uninstaller" }
             Assert-ShortcutTarget $desktopLnk $appExe
             Assert-ShortcutTarget $startMenuLnk $appExe

@@ -14,9 +14,23 @@
 !define ANISUB_LOCAL_DIR_NAME "AniSub"
 !define ANISUB_LEGACY_SHORTCUT_NAME "AniSub 動畫瘋日文字幕.lnk"
 
+!macro customHeader
+  ; Minimum-privilege per-user installer: never require UAC elevation for normal installation.
+  RequestExecutionLevel user
+  ; Ensure default per-user folder under %LOCALAPPDATA%\Programs is "AniSub" instead of package name "anisub-windows".
+  !define /redef APP_FILENAME "AniSub"
+!macroend
+
+!macro customInstallMode
+  ; Force per-user installation (%LOCALAPPDATA%\Programs\AniSub) even when run by a Windows Administrator account.
+  StrCpy $isForceCurrentInstall "1"
+  StrCpy $isForceMachineInstall "0"
+!macroend
+
 !macro customInit
   ; Guarantee per-user default install path (%LOCALAPPDATA%\Programs\AniSub) when no existing install dir was found.
   ${If} "$INSTDIR" == ""
+  ${OrIf} "$INSTDIR" == "$LOCALAPPDATA\Programs\anisub-windows"
     StrCpy $INSTDIR "${ANISUB_DEFAULT_INSTDIR}"
   ${EndIf}
 !macroend
